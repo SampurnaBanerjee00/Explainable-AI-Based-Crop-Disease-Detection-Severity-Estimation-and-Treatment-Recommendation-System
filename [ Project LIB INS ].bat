@@ -1,5 +1,5 @@
 @echo off
-setlocal
+setlocal EnableDelayedExpansion
 title [ Project LIB INS ] - Automatic Setup
 cd /d "%~dp0"
 
@@ -7,6 +7,9 @@ echo ============================================================
 echo   CropCare AI - Automatic Requirements ^& Project Setup
 echo ============================================================
 echo.
+
+rem Enable Windows Long Path support to avoid long-path DLL load errors
+reg add "HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\FileSystem" /v LongPathsEnabled /t REG_DWORD /d 1 /f >nul 2>&1
 
 call :ensure_files
 
@@ -25,7 +28,7 @@ if not defined PYEXE (
     echo Python 3.11 not found. Installing Python 3.11 automatically...
     where winget >nul 2>nul
     if not errorlevel 1 (
-        winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements >nul 2>nul
+        winget install -e --id Python.Python.3.11 --scope user --silent --accept-package-agreements --accept-source-agreements >nul 2>&1
     )
     where py >nul 2>nul
     if errorlevel 1 (
@@ -37,10 +40,12 @@ if not defined PYEXE (
     if not errorlevel 1 set "PYEXE=py -3.11"
 )
 if not defined PYEXE (
+    echo.
     echo ERROR: Could not install or detect Python 3.11.
     echo Install 64-bit Python 3.11 from https://www.python.org/downloads/release/python-3119/
     echo tick "Add Python to PATH", then run this file again.
-    goto :fail
+    pause
+    exit /b 1
 )
 echo Using: %PYEXE%
 echo.
@@ -48,14 +53,20 @@ echo.
 echo [2/6] Creating virtual environment (.venv)...
 if not exist ".venv\Scripts\python.exe" (
     %PYEXE% -m venv ".venv"
-    if errorlevel 1 goto :fail
+    if errorlevel 1 (
+        echo ERROR: Failed to create virtual environment.
+        pause
+        exit /b 1
+    )
 )
 set "VPY=.venv\Scripts\python.exe"
 echo.
 
 echo [3/6] Upgrading pip...
 "%VPY%" -m pip install --upgrade pip --quiet
-if errorlevel 1 goto :fail
+if errorlevel 1 (
+    echo WARNING: pip upgrade failed, continuing anyway.
+)
 echo.
 
 echo [4/6] Installing all required Python libraries...
@@ -63,13 +74,21 @@ echo [4/6] Installing all required Python libraries...
 if errorlevel 1 (
     echo Pinned versions failed; retrying with latest compatible versions...
     "%VPY%" -m pip install streamlit tensorflow opencv-python pillow numpy scikit-learn matplotlib seaborn
-    if errorlevel 1 goto :fail
+    if errorlevel 1 (
+        echo ERROR: Failed to install Python libraries. Check your internet connection.
+        pause
+        exit /b 1
+    )
 )
 echo.
 
 echo [5/6] Verifying installation...
 "%VPY%" -c "import streamlit, tensorflow, cv2, PIL, numpy, sklearn, matplotlib, seaborn; print('All libraries imported successfully.')"
-if errorlevel 1 goto :fail
+if errorlevel 1 (
+    echo ERROR: Library import verification failed.
+    pause
+    exit /b 1
+)
 if not exist "best_model_mobilenetv2.h5" (
     echo WARNING: best_model_mobilenetv2.h5 is missing; run train.py to create it.
 )
@@ -78,7 +97,8 @@ echo.
 echo [6/6] Checking project files...
 if not exist "app.py" (
     echo ERROR: app.py not found in this folder.
-    goto :fail
+    pause
+    exit /b 1
 )
 echo.
 echo ============================================================
@@ -115,9 +135,3 @@ if not exist ".streamlit\config.toml" (
     >>".streamlit\config.toml" echo gatherUsageStats = false
 )
 exit /b 0
-
-:fail
-echo.
-echo SETUP FAILED. Fix the error shown above and run this file again.
-if /i not "%~1"=="--no-pause" pause
-exit /b 1
